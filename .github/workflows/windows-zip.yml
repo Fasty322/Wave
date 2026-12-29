@@ -1,0 +1,35 @@
+name: Keep latest Windows ZIP download
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  update-latest-zip:
+    runs-on: windows-latest
+    steps:
+      - name: Publish stable ZIP alias
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          $downloadDir = Join-Path $env:RUNNER_TEMP 'wave-release-assets'
+          New-Item -ItemType Directory -Path $downloadDir -Force | Out-Null
+          foreach ($attempt in 1..20) {
+            $names = gh release view --json assets --jq '.assets[].name' -- $env:RELEASE_TAG
+            if ($names -contains 'Wave-Windows.zip') { exit 0 }
+            $source = @($names | Where-Object { $_ -match '^Wave-[0-9][\w.-]*-Windows\.zip$' })
+            if ($source.Count -eq 1) { break }
+            Start-Sleep -Seconds 15
+          }
+          if ($source.Count -ne 1) { throw 'Expected one Windows ZIP in the release.' }
+          gh release download --pattern $source[0] --dir $downloadDir -- $env:RELEASE_TAG
+          if ($LASTEXITCODE) { throw 'Download failed' }
+          $target = Join-Path $downloadDir 'Wave-Windows.zip'
+          Copy-Item -LiteralPath (Join-Path $downloadDir $source[0]) -Destination $target
+          gh release upload -- $env:RELEASE_TAG $target
